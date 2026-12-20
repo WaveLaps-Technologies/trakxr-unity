@@ -1,0 +1,179 @@
+// Copyright 2026 Wavelaps. All rights reserved.
+// Proprietary and confidential: use only with a valid TrakXR licence key.
+// No copying, reverse-engineering, or use to build or benchmark a competing product. See LICENSE.
+// Marker video demo: a video plays on the tracked poster, upright and filling it (the video keeps its own shape,
+// fitted inside and centred). Default: target skylark with its video assets/skylark.mp4.
+// Start: the tap that starts the camera also unlocks the video (muted, inline, as iPhone Safari requires).
+// Found: the video fades in on the poster (first find only) and plays; a tap turns the sound on. Lost: it hides at once
+// (as the outline on ../ours.html clears) and pauses; found again: it shows at once and goes on from there.
+// The tracker is the same Rust/Wasm marker tracker as ../ours.html. Its pose is the marker in the camera frame,
+// row major, camera axes x right, y up, z forward; marker frame x right, y up, one marker height per unit.
+// On screen: a start screen, one hint line and a camera error with Retry. The tracker HUD and notes show only with ?debug=1.
+// URL options (plus common.js's): ?m=<target> (default skylark), ?video=<url> (default assets/skylark.mp4), ?debug=1.
+//
+// Where the poster is, for any target and with no per-target numbers:
+//  - The poster is the target picture, image-targets/<name>_luminance.jpg (the picture the image alignment matches to
+//    the whole target). A .mkt trained from a stretched copy of it is
+//    given to the tracker with its true shape (MarkerAlign.unstretch), so the pose is the poster's real pose. In the
+//    pose frame (one unit = the poster's picture height) the poster is then w = mkt width / mkt height wide, 1 high.
+//  - The .json's isRotated says the picture is stored turned a quarter clockwise: upright, the poster's up is the
+//    picture's +x (image-targets/skylark_horizontal.jpg is the stored target turned a quarter anticlockwise),
+//    so the plane turns -90 degrees about the poster's normal.
+(() => {
+  const M = window.Marker
+  const q = M.q
+  const VIDEO_URL = q.get('video') || './assets/skylark.mp4'
+  window.__slamRec = true
+  window.__slamRecChunks = []
+
+  let mk = null, align = null, lastShown = false, tracked = false, target = null
+  let muted = true
+  const view = TrakXRUnity.createView()
+  // The tracker Wasm loads with the page so its licence check (lib/licence.js) runs before Start.
+  const mkReady = window.trakxrReady.then(t => t.loadMarker())  // the SDK attaches it to the licence
+  mkReady.catch(() => {})
+  const $ = id => document.getElementById(id)
+  const hint = text => { if (text) $('hint').textContent = text; $('hint').classList.toggle('on', !!text) }
+  const showError = text => { hint(''); $('error-text').textContent = text; $('error').style.display = 'flex' }
+  const cameraError = {DENY_CAMERA: 'Camera access is blocked. Allow it and retry.', NO_CAMERA: 'No camera was found.'}
+  const trackedHint = () => (muted ? 'Tap for sound' : '')
+
+  // Once per frame: the hint. Unity hides, shows, plays and pauses the video with the poster.
+  const tick = () => {
+    if (lastShown === tracked) return
+    tracked = lastShown
+    hint(tracked ? trackedHint() : 'Find the poster again')
+    if (!tracked) view.send('Lost')
+  }
+  const onTap = () => {
+    if (!tracked || !muted) return
+    muted = false
+    view.send('Sound')
+    hint(trackedHint())
+  }
+
+  const quat = m => {
+    const t = m[0] + m[5] + m[10]
+    if (t > 0) { const s = Math.sqrt(t + 1) * 2; return [s / 4, (m[9] - m[6]) / s, (m[2] - m[8]) / s, (m[4] - m[1]) / s] }
+    if (m[0] > m[5] && m[0] > m[10]) { const s = Math.sqrt(1 + m[0] - m[5] - m[10]) * 2; return [(m[9] - m[6]) / s, s / 4, (m[1] + m[4]) / s, (m[2] + m[8]) / s] }
+    if (m[5] > m[10]) { const s = Math.sqrt(1 + m[5] - m[0] - m[10]) * 2; return [(m[2] - m[8]) / s, (m[1] + m[4]) / s, s / 4, (m[6] + m[9]) / s] }
+    const s = Math.sqrt(1 + m[10] - m[0] - m[5]) * 2; return [(m[4] - m[1]) / s, (m[2] + m[8]) / s, (m[6] + m[9]) / s, s / 4]
+  }
+
+  // Live log extra columns, after common.js's [ms, state, x, y, z, qw, qx, qy, qz, scale, fps, trackerMs].
+  const EXTRA = ['status', 'localInliers', 'globalInliers', 'set (1 orb, 2 gorb, 0 none)', 'keypoints',
+    'alignment (0 not tried, 1 from tracker pose, 2 from last aligned picture, 3 kept by alignment alone, -1 rejected)', 'alignment score (zncc)',
+    'grabMs', 'alignMs', 'phone rotation of the feature record qw', 'qx', 'qy', 'qz',
+    'screen turn of the feature record (0, 90, -90, 180 degrees; the pose is in the frame of the picture on screen)']
+  const sha256 = async bytes => {
+    try { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('') } catch (e) { return null }
+  }
+  // The tracker's files as loaded: .mkt name and sha256, wasm sha256 (filled in by run() before the camera starts).
+  const files = {mkt: '', mktSha256: null, wasmSha256: null}
+
+  const markerModule = targetName => ({
+    name: 'marker',
+    onStart: ({videoWidth, videoHeight}) => {
+      align.setVideo(videoWidth, videoHeight)
+      M.start({engine: 'SLAM ' + SLAM.version() + ' loader+detector, marker_core.wasm tracker', target: `image-targets/${files.mkt}`,
+        mktSha256: files.mktSha256, wasmSha256: files.wasmSha256, extra: EXTRA})
+      M.setState('SCANNING')
+    },
+    onVideoSizeChange: ({videoWidth, videoHeight}) => align.setVideo(videoWidth, videoHeight),
+    onUpdate: args => {
+      const chunks = window.__slamRecChunks
+      if (!chunks.length) return
+      const record = chunks[chunks.length - 1]
+      window.__slamRecChunks = []
+      const t0 = M.now()
+      const hits = align.locate(record, args)  // tracker plus image alignment, as on ours.html
+      const ms = M.now() - t0
+      const hit = hits.find(h => h.shown) || null
+      if (hit && !lastShown) { M.setState('FOUND'); M.event('imagefound', hit.name) }
+      if (!hit && lastShown) { M.setState('LOST'); M.event('imagelost') }
+      lastShown = !!hit
+      if (hit) view.send('Found', TrakXRUnity.posterPose(hit.pose))
+      const best = hit || hits[0]
+      M.stats.extra = align.stats() + (best ? ` ${best.name.split('/')[1]} st ${best.status} inl ${best.localInliers}/${best.globalInliers}` : '')
+      const rv = new DataView(record.buffer, record.byteOffset), r5 = v => +v.toFixed(5)
+      M.frame(!!hit, hit && [hit.pose[3], hit.pose[7], hit.pose[11]], hit ? quat(hit.pose) : null, hit ? hit.height : 0, ms,
+        [...(best ? [best.status, best.localInliers, best.globalInliers, best.name.endsWith('/orb') ? 1 : 2] : [0, 0, 0, 0]), mk.keypoints(),
+          mk.refined || 0, r5(mk.refineScore()), +mk.lastGrabMs.toFixed(2), +mk.lastAlignMs.toFixed(2), ...[16, 20, 24, 28].map(o => r5(rv.getFloat32(o, true))), align.turn])
+    },
+    onCameraStatusChange: ({status, reason}) => {
+      M.note('camera ' + status + (reason ? ' ' + reason : ''))
+      if (status === 'failed') showError(cameraError[reason] || 'The camera could not start.')
+    },
+    onException: e => M.note('EXC ' + (e && e.message || e)),
+  })
+
+  const sceneModule = () => ({
+    name: 'demo-video',
+    onStart: ({canvas}) => {
+      view.send('Video', JSON.stringify({url: new URL(VIDEO_URL, location.href).href, w: target.w, h: target.h, rotated: target.rotated}))
+      canvas.addEventListener('click', onTap)
+      // For headless checks: what is on screen now.
+      window.__demoVideo = {target, now: () => ({tracked, muted, ...view.state.video}), screenCorners: () => null}
+    },
+    onUpdate: tick,
+  })
+
+  const run = async () => {
+    $('intro').style.display = 'none'
+    hint('Point at the poster')
+    mk = await mkReady
+    await view.ready
+    const targetName = (q.get('m') || 'skylark').replace(/[^a-zA-Z0-9_-]/g, '')
+    const picture = await new Promise(resolve => {
+      const img = new Image()
+      img.onload = () => resolve([img.naturalWidth, img.naturalHeight])
+      img.onerror = () => resolve([0, 0])
+      img.src = `./image-targets/${targetName}_luminance.jpg`
+    })
+    // ?mkt=old tracks the previous build of the target, ./image-targets/<name>.mkt.stretched-old.
+    files.mkt = `${targetName}.mkt${q.get('mkt') === 'old' ? '.stretched-old' : ''}`
+    const {MarkerAlign} = await window.trakxrReady
+    const wasmHash = window.trakxrReady.then(t => t.wasm('marker_core.wasm')).then(sha256, () => null)
+    const raw = new Uint8Array(await (await fetch(`./image-targets/${files.mkt}`)).arrayBuffer())
+    files.mktSha256 = await sha256(raw)
+    files.wasmSha256 = await wasmHash
+    const mkt = MarkerAlign.unstretch(raw, picture[0], picture[1])
+    const sets = mk.addTarget(targetName, mkt.bytes)
+    if (sets <= 0) throw new Error('target load failed')
+    align = MarkerAlign.create(mk, targetName, './image-targets/')
+    await align.loadTemplate()
+    const info = await fetch(`./image-targets/${targetName}.json`).then(r => (r.ok ? r.json() : {}), () => ({}))
+    target = {rotated: !!(info.properties && info.properties.isRotated), w: mkt.w / mkt.h, h: 1, picture,
+      mkt: [mkt.stretchedW || mkt.w, mkt.h, mkt.w]}
+    M.note('poster ' + JSON.stringify(target))
+    await SLAM.loadChunk('slam')
+    SLAM.addCameraPipelineModules([
+      SLAM.FullWindowCanvas.pipelineModule(),
+      SLAM.GlTextureRenderer.pipelineModule(),
+      TrakXRUnity.pipelineModule(view, {followPose: false}),
+      SLAM.XrController.pipelineModule(),
+      markerModule(targetName),
+      sceneModule(),
+    ])
+    SLAM.run({canvas: $('cam')})
+  }
+  const start = () => run().catch(e => { M.note('start failed: ' + (e && e.message || e)); showError('The demo could not load.') })
+  const go = () => {
+    window.SLAM ? start() : window.addEventListener('slamloaded', start, {once: true})
+  }
+  // The picture to show on a screen: the upright copy <name>_horizontal.jpg of a target stored turned, else <name>_original.jpg.
+  {
+    const name = (q.get('m') || 'skylark').replace(/[^a-zA-Z0-9_-]/g, '')
+    fetch(`./image-targets/${name}.json`).then(r => (r.ok ? r.json() : {}), () => ({})).then(info => {
+      const rotated = !!(info.properties && info.properties.isRotated)
+      $('poster').href = `./image-targets/${name}_${rotated ? 'horizontal' : 'original'}.jpg`
+    })
+  }
+  $('start').onclick = go
+  $('retry').onclick = () => {
+    const u = new URL(location.href)
+    u.searchParams.set('autostart', '1')
+    location.replace(u)
+  }
+  if (M.autostart) go()
+})()

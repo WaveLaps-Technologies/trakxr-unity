@@ -1,0 +1,4 @@
+<linker>
+  <!-- CreatePrimitive adds colliders that no script names. -->
+  <assembly fullname="UnityEngine.PhysicsModule" preserve="all"/>
+</linker>

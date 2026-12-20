@@ -1,0 +1,12 @@
+{
+  "name": "trakxr-unity-samples",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node serve.mjs",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@wavelaps/trakxr-sdk": "^0.1.2"
+  }
+}

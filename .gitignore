@@ -1,0 +1,9 @@
+node_modules
+package-lock.json
+test/screenshots/
+unity/Library/
+unity/Temp/
+unity/Logs/
+unity/obj/
+unity/UserSettings/
+unity-build/
