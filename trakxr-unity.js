@@ -21,6 +21,24 @@ window.TrakXRUnity = (() => {
     }
   }
 
+  // Unity runs its own frame loop, which drew before the tracker had that frame's pose, so objects trailed the camera
+  // by a frame. Hold Unity's frame and run it right after the camera picture is drawn (onRender below). With no camera
+  // frames for 100 ms it runs on its own again.
+  let unityFrame = null, cameraAt = -1e9, turn = 0
+  const nextFrame = window.requestAnimationFrame.bind(window)
+  const runUnity = () => { const f = unityFrame; unityFrame = null; if (f) f(performance.now()) }
+  window.requestAnimationFrame = f => {
+    if (f.name !== 'MainLoop_runner') return nextFrame(f) // the name Unity's WebGL build gives its loop
+    unityFrame = f
+    const mine = ++turn // Unity passes the same function every frame, so count: one waiting chain at a time
+    const wait = () => {
+      if (mine !== turn || !unityFrame) return
+      if (performance.now() - cameraAt > 100) runUnity()
+      else nextFrame(wait)
+    }
+    return nextFrame(wait)
+  }
+
   const createView = () => {
     const canvas = document.createElement('canvas')
     canvas.id = 'unity'
@@ -51,6 +69,7 @@ window.TrakXRUnity = (() => {
 
   const pipelineModule = (view, {followPose = true} = {}) => ({
     name: 'trakxr-unity',
+    onRender: () => { cameraAt = performance.now(); runUnity() },
     onUpdate: ({processCpuResult}) => {
       const r = processCpuResult && processCpuResult.reality
       if (!r) return
