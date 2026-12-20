@@ -10,7 +10,8 @@ window.TrakXRUnity = (() => {
   const keepSeeThrough = canvas => {
     const getContext = canvas.getContext.bind(canvas)
     canvas.getContext = (type, attributes) => {
-      const gl = getContext(type, attributes)
+      // Unity turns smoothing off from its quality settings; ask for it, or thin edges shimmer as the phone moves.
+      const gl = getContext(type, {...attributes, antialias: true})
       if (!gl || !gl.colorMask || gl.seeThrough) return gl
       const colorMask = gl.colorMask.bind(gl), clear = gl.clear.bind(gl)
       let alphaOnly = false
@@ -73,7 +74,13 @@ window.TrakXRUnity = (() => {
     onUpdate: ({processCpuResult}) => {
       const r = processCpuResult && processCpuResult.reality
       if (!r) return
-      if (r.intrinsics) view.projection = Array.from(r.intrinsics) // column-major 4x4
+      if (r.intrinsics) {
+        view.projection = Array.from(r.intrinsics) // column-major 4x4
+        // The tracker asks for 0.01 to 1000, which wastes depth precision and can make touching surfaces flicker.
+        const near = 0.1, far = 100
+        view.projection[10] = -(far + near) / (far - near)
+        view.projection[14] = -2 * far * near / (far - near)
+      }
       if (followPose && r.rotation) view.rotation = [r.rotation.x, r.rotation.y, r.rotation.z, r.rotation.w]
       if (followPose && r.position) view.position = [r.position.x, r.position.y, r.position.z]
       if (view.projection) view.send('Cam', [...view.projection, ...view.rotation, ...view.position].join(','))
