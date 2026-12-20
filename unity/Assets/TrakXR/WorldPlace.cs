@@ -111,11 +111,12 @@ public partial class TrakXRBridge
       }
     blob.Apply();
 
-    // Real-time shadows (from the default scene light) crawl as the camera moves; the soft blobs are the shadows.
-    QualitySettings.shadows = ShadowQuality.Disable;
-    var sun = new GameObject("Sun").AddComponent<Light>();
-    sun.type = LightType.Directional;
-    sun.intensity = 0.5f;
+    // One light only: a second one draws every model again on top, and that pass flickers against the first on phones.
+    // So reuse the default scene light (colour and strength are the old two added up). No real-time shadows: they crawl.
+    var sun = FindAnyObjectByType<Light>();
+    sun.color = new Color(1f, 0.97f, 0.89f);
+    sun.intensity = 1.5f;
+    sun.shadows = LightShadows.None;
     sun.transform.rotation = Quaternion.LookRotation(new Vector3(-1.5f, -3, 2));
     RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
     RenderSettings.ambientLight = new Color(0.62f, 0.64f, 0.6f);
