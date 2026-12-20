@@ -76,10 +76,6 @@ window.TrakXRUnity = (() => {
       if (!r) return
       if (r.intrinsics) {
         view.projection = Array.from(r.intrinsics) // column-major 4x4
-        // The tracker asks for 0.01 to 1000, which wastes depth precision and can make touching surfaces flicker.
-        const near = 0.1, far = 100
-        view.projection[10] = -(far + near) / (far - near)
-        view.projection[14] = -2 * far * near / (far - near)
       }
       if (followPose && r.rotation) view.rotation = [r.rotation.x, r.rotation.y, r.rotation.z, r.rotation.w]
       if (followPose && r.position) view.position = [r.position.x, r.position.y, r.position.z]

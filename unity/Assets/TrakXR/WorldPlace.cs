@@ -111,6 +111,8 @@ public partial class TrakXRBridge
       }
     blob.Apply();
 
+    // Real-time shadows (from the default scene light) crawl as the camera moves; the soft blobs are the shadows.
+    QualitySettings.shadows = ShadowQuality.Disable;
     var sun = new GameObject("Sun").AddComponent<Light>();
     sun.type = LightType.Directional;
     sun.intensity = 0.5f;
