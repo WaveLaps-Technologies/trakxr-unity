@@ -2,7 +2,7 @@
 // Proprietary and confidential: use only with a valid TrakXR licence key. See LICENSE.
 // Puts a Unity WebGL build on top of the TrakXR camera. TrakXR draws the camera picture on its own canvas; Unity draws
 // on a transparent canvas above it and is told what to show with SendMessage (unity/Assets/TrakXR/*.cs).
-//   const view = TrakXRUnity.createView(); await view.ready
+//   const view = TrakXRUnity.createView(); view.onProgress = f => ...; await view.ready (rejects if the build fails)
 //   pipelineModule(view, {followPose}) - followPose true for world tracking, false for poster tracking.
 window.TrakXRUnity = (() => {
   // Unity ends each frame by painting the whole canvas solid (alpha only), even with preserveFramebufferAlpha on, which
@@ -49,7 +49,7 @@ window.TrakXRUnity = (() => {
     keepSeeThrough(canvas)
     let unity = null
     const view = {
-      state: {}, onAction: null,
+      state: {}, onAction: null, onProgress: null,
       projection: null, position: [0, 0, 0], rotation: [0, 0, 0, 1],
       send: (method, value = '') => { if (unity) unity.SendMessage('TrakXR', method, String(value)) },
     }
@@ -64,7 +64,7 @@ window.TrakXRUnity = (() => {
       companyName: 'Wavelaps', productName: 'TrakXR', productVersion: '1.0',
       devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
       webglContextAttributes: {alpha: true, premultipliedAlpha: true},
-    }).then(u => { unity = u })
+    }, f => view.onProgress && view.onProgress(f)).then(u => { unity = u })
     return view
   }
 
